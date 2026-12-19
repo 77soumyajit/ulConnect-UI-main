@@ -1,12 +1,11 @@
 
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-
 import { AuthProvider } from './context/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import DashboardLayout from './layouts/DashboardLayout'
-
 import Login from './pages/Login'
 import Account from './pages/Account'
+import AccountForm from './pages/AccountForm'
 import Contact from './pages/Contact'
 
 function App() {
@@ -18,18 +17,17 @@ function App() {
 
           <Route element={<ProtectedRoute />}>
             <Route path="/dashboard" element={<DashboardLayout />}>
-              <Route
-                index
-                element={<Navigate to="accounts" replace />}
-              />
+              <Route index element={<Navigate to="accounts" replace />} />
 
               <Route path="accounts" element={<Account />} />
+              <Route path="accounts/create" element={<AccountForm />} />
+              <Route path="accounts/:accountId/edit" element={<AccountForm />} />
+
               <Route path="contacts" element={<Contact />} />
             </Route>
           </Route>
 
           <Route path="/" element={<Navigate to="/dashboard" replace />} />
-
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
         </Routes>
       </AuthProvider>
