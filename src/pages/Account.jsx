@@ -216,16 +216,21 @@ function Account() {
 
                     <td className="px-6 py-4">
                       {account.website ? (
-                        <button
-                          type="button"
-                          onClick={() => openWebsite(account.website)}
-                          className="!inline-flex !w-auto !items-center !gap-2 !bg-transparent !p-0 text-sm font-medium text-blue-600 hover:text-blue-800"
-                        >
-                          Visit Website
-                          <ExternalLink size={14} />
-                        </button>
+                        <span className="text-sm font-medium text-gray-700">
+                          {(() => {
+                            try {
+                              return new URL(
+                                account.website.startsWith('http')
+                                  ? account.website
+                                  : `https://${account.website}`
+                              ).hostname.replace(/^www\./, '')
+                            } catch {
+                              return account.website
+                            }
+                          })()}
+                        </span>
                       ) : (
-                        <span className="text-sm text-slate-400">Not provided</span>
+                        <span className="text-sm text-gray-400">Not provided</span>
                       )}
                     </td>
 
