@@ -7,6 +7,7 @@ import Login from './pages/Login'
 import Account from './pages/Account'
 import AccountForm from './pages/AccountForm'
 import Contact from './pages/Contact'
+import ContactForm from './pages/ContactForm'
 
 function App() {
   return (
@@ -24,6 +25,8 @@ function App() {
               <Route path="accounts/:accountId/edit" element={<AccountForm />} />
 
               <Route path="contacts" element={<Contact />} />
+              <Route path="contacts/create" element={<ContactForm />} />
+              <Route path="contacts/:contactId/edit" element={<ContactForm />} />
             </Route>
           </Route>
 

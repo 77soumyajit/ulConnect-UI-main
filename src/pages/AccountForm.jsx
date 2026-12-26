@@ -1,6 +1,7 @@
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import { getNames } from 'country-list'
 import {
   ArrowLeft,
   Building2,
@@ -9,38 +10,59 @@ import {
   Plus,
   Save,
   Trash2,
+  ChevronDown,
 } from 'lucide-react'
 import {
   createAccount,
   getAccount,
+  getAccounts,
   updateAccount,
 } from '../api/accountApi'
 
 const platforms = ['Instagram', 'Facebook', 'X', 'LinkedIn', 'Other']
-
+const countries = getNames().sort((a, b) => a.localeCompare(b))
 
 const initialForm = {
   name: '',
   country: '',
   address_line: '',
-  city: '',
-  state: '',
-  postal_code: '',
   website: '',
   social_media: [],
 }
 
+const normalizeName = (value) =>
+  value.trim().replace(/\s+/g, ' ').toLocaleLowerCase()
 
 function AccountForm() {
   const { accountId } = useParams()
   const navigate = useNavigate()
   const isEdit = Boolean(accountId)
 
+  const addressRef = useRef(null)
+  const countryWrapperRef = useRef(null)
+
   const [form, setForm] = useState(initialForm)
   const [errors, setErrors] = useState({})
   const [loading, setLoading] = useState(isEdit)
   const [saving, setSaving] = useState(false)
   const [pageError, setPageError] = useState('')
+  const [existingAccounts, setExistingAccounts] = useState([])
+  const [countrySearch, setCountrySearch] = useState('')
+  const [countryOpen, setCountryOpen] = useState(false)
+  const [nameFocused, setNameFocused] = useState(false)
+
+  useEffect(() => {
+    const loadAccounts = async () => {
+      try {
+        const data = await getAccounts()
+        setExistingAccounts(Array.isArray(data) ? data : [])
+      } catch {
+        // Backend validation remains the final duplicate check.
+      }
+    }
+
+    loadAccounts()
+  }, [])
 
   useEffect(() => {
     if (!isEdit) return
@@ -48,17 +70,18 @@ function AccountForm() {
     const loadAccount = async () => {
       try {
         setLoading(true)
-        const account = await getAccount(accountId)      
+
+        const account = await getAccount(accountId)
+
         setForm({
           name: account.name || '',
           country: account.country || '',
           address_line: account.address_line || '',
-          city: account.city || '',
-          state: account.state || '',
-          postal_code: account.postal_code || '',
           website: account.website || '',
           social_media: account.social_media || [],
         })
+
+        setCountrySearch(account.country || '')
       } catch (err) {
         setPageError(
           typeof err.response?.data?.detail === 'string'
@@ -73,10 +96,77 @@ function AccountForm() {
     loadAccount()
   }, [accountId, isEdit])
 
+  useEffect(() => {
+    const textarea = addressRef.current
+    if (!textarea) return
+
+    textarea.style.height = 'auto'
+    textarea.style.height = `${textarea.scrollHeight}px`
+  }, [form.address_line, loading])
+
+  useEffect(() => {
+    const handleOutsideClick = (event) => {
+      if (
+        countryWrapperRef.current &&
+        !countryWrapperRef.current.contains(event.target)
+      ) {
+        setCountryOpen(false)
+      }
+    }
+
+    document.addEventListener('mousedown', handleOutsideClick)
+
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick)
+    }
+  }, [])
+
+  const duplicateAccount = useMemo(() => {
+    const name = normalizeName(form.name)
+    if (!name) return null
+
+    return existingAccounts.find(
+      (account) =>
+        account.id !== accountId &&
+        normalizeName(account.name) === name
+    )
+  }, [form.name, existingAccounts, accountId])
+
+  const nameSuggestions = useMemo(() => {
+    const term = normalizeName(form.name)
+
+    if (!term) return []
+
+    return existingAccounts
+      .filter(
+        (account) =>
+          account.id !== accountId &&
+          normalizeName(account.name).includes(term)
+      )
+      .slice(0, 6)
+  }, [form.name, existingAccounts, accountId])
+
+  const filteredCountries = useMemo(() => {
+    const term = countrySearch.trim().toLowerCase()
+
+    if (!term) return countries.slice(0, 30)
+
+    return countries
+      .filter((country) => country.toLowerCase().includes(term))
+      .slice(0, 30)
+  }, [countrySearch])
+
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }))
     setErrors((current) => ({ ...current, [field]: '' }))
     setPageError('')
+  }
+
+  const selectCountry = (country) => {
+    setForm((current) => ({ ...current, country }))
+    setCountrySearch(country)
+    setCountryOpen(false)
+    setErrors((current) => ({ ...current, country: '' }))
   }
 
   const updateSocialMedia = (index, field, value) => {
@@ -98,7 +188,8 @@ function AccountForm() {
     if (form.social_media.length >= 5) return
 
     const availablePlatform = platforms.find(
-      (platform) => !form.social_media.some((item) => item.platform === platform)
+      (platform) =>
+        !form.social_media.some((item) => item.platform === platform)
     )
 
     if (!availablePlatform) return
@@ -138,34 +229,49 @@ function AccountForm() {
 
     if (name.length < 2 || name.length > 100) {
       newErrors.name = 'Name must contain between 2 and 100 characters.'
-    } else if (!/^[\w\s&.,'()-]+$/u.test(name) || !/[a-zA-Z0-9]/.test(name)) {
+    } else if (
+      !/^[\w\s&.,'()-]+$/u.test(name) ||
+      !/[a-zA-Z0-9]/.test(name)
+    ) {
       newErrors.name = 'Name contains unsupported characters.'
     }
 
-    if (country.length < 2 || country.length > 80) {
-      newErrors.country = 'Country must contain between 2 and 80 characters.'
-    } else if (!/^[\w\s&.'()-]+$/u.test(country) || !/[a-zA-Z]/.test(country)) {
-      newErrors.country = 'Please enter a valid country name.'
+    if (duplicateAccount) {
+      newErrors.name = 'An account with this name already exists.'
+    }
+
+    if (!countries.some((item) => item.toLowerCase() === country.toLowerCase())) {
+      newErrors.country = 'Please select a country from the dropdown.'
+    }
+
+    if (form.address_line.trim().length > 1000) {
+      newErrors.address_line = 'Address cannot exceed 1000 characters.'
     }
 
     if (form.website.trim() && !isValidHttpUrl(form.website.trim())) {
-      newErrors.website = 'Enter a valid website URL starting with http:// or https://.'
+      newErrors.website =
+        'Enter a valid website URL starting with http:// or https://.'
     }
 
     if (form.social_media.length > 5) {
-      newErrors.social_media = 'You can add a maximum of five social media links.'
+      newErrors.social_media =
+        'You can add a maximum of five social media links.'
     }
 
     const selectedPlatforms = form.social_media.map((item) => item.platform)
+
     if (new Set(selectedPlatforms).size !== selectedPlatforms.length) {
-      newErrors.social_media = 'Each social media platform can only be added once.'
+      newErrors.social_media =
+        'Each social media platform can only be added once.'
     }
 
     form.social_media.forEach((item, index) => {
       if (!item.url.trim()) {
-        newErrors[`social_${index}_url`] = 'Please enter a social media URL.'
+        newErrors[`social_${index}_url`] =
+          'Please enter a social media URL.'
       } else if (!isValidHttpUrl(item.url.trim())) {
-        newErrors[`social_${index}_url`] = 'Enter a valid HTTP or HTTPS URL.'
+        newErrors[`social_${index}_url`] =
+          'Enter a valid HTTP or HTTPS URL.'
       }
     })
 
@@ -179,14 +285,10 @@ function AccountForm() {
 
     if (!validateForm()) return
 
-    
     const payload = {
-      name: form.name.trim(),
+      name: form.name.trim().replace(/\s+/g, ' '),
       country: form.country.trim(),
       address_line: form.address_line.trim() || null,
-      city: form.city.trim() || null,
-      state: form.state.trim() || null,
-      postal_code: form.postal_code.trim() || null,
       website: form.website.trim() || null,
       social_media: form.social_media.map((item) => ({
         platform: item.platform,
@@ -194,16 +296,13 @@ function AccountForm() {
       })),
     }
 
-
     try {
       setSaving(true)
 
       if (isEdit) {
         await updateAccount(accountId, payload)
-        setSuccessMessage('Account updated successfully.')
       } else {
         await createAccount(payload)
-        setSuccessMessage('Account created successfully.')
       }
 
       navigate('/dashboard/accounts', {
@@ -216,7 +315,15 @@ function AccountForm() {
       })
     } catch (err) {
       const detail = err.response?.data?.detail
-      if (Array.isArray(detail)) {
+
+      if (err.response?.status === 409) {
+        setErrors((current) => ({
+          ...current,
+          name: typeof detail === 'string'
+            ? detail
+            : 'An account with this name already exists.',
+        }))
+      } else if (Array.isArray(detail)) {
         setPageError(detail.map((item) => item.msg).join(' '))
       } else {
         setPageError(
@@ -291,160 +398,202 @@ function AccountForm() {
           )}
 
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            <div>
+            <div className="relative">
               <label className="mb-2 block text-sm font-medium text-slate-700">
                 Account Name <span className="text-red-500">*</span>
               </label>
+
               <input
                 type="text"
                 maxLength={100}
                 value={form.name}
+                onFocus={() => setNameFocused(true)}
+                onBlur={() => {
+                  setTimeout(() => setNameFocused(false), 150)
+                }}
                 onChange={(event) => updateField('name', event.target.value)}
                 placeholder="Enter account name"
-                className={inputClass}
+                className={`${inputClass} ${
+                  errors.name || duplicateAccount
+                    ? '!border-red-400 focus:!ring-red-100'
+                    : ''
+                }`}
+                autoComplete="off"
               />
+
+              {nameFocused && nameSuggestions.length > 0 && (
+                <div className="absolute z-20 mt-1 max-h-52 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                  <p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    Existing account names
+                  </p>
+                  {nameSuggestions.map((account) => (
+                    <button
+                      key={account.id}
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
+                        updateField('name', account.name)
+                        setNameFocused(false)
+                      }}
+                      className="block w-full px-3 py-2 text-left text-sm text-slate-700 hover:bg-blue-50"
+                    >
+                      {account.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {errors.name && (
                 <p className="mt-1.5 text-xs text-red-600">{errors.name}</p>
               )}
+
+              {!errors.name && duplicateAccount && (
+                <p className="mt-1.5 text-xs text-red-600">
+                  This account name already exists.
+                </p>
+              )}
+
               <p className="mt-1 text-xs text-slate-400">
-                2–100 characters.
+                2–100 characters. Account names must be unique.
+              </p>
+            </div>
+
+            <div ref={countryWrapperRef} className="relative">
+              <label className="mb-2 block text-sm font-medium text-slate-700">
+                Country <span className="text-red-500">*</span>
+              </label>
+
+              <div className="relative">
+                <input
+                  type="text"
+                  value={countrySearch}
+                  onFocus={() => setCountryOpen(true)}
+                  onChange={(event) => {
+                    setCountrySearch(event.target.value)
+                    setForm((current) => ({
+                      ...current,
+                      country: '',
+                    }))
+                    setCountryOpen(true)
+                    setErrors((current) => ({
+                      ...current,
+                      country: '',
+                    }))
+                  }}
+                  placeholder="Search or select country"
+                  className={`${inputClass} !pr-10 ${
+                    errors.country ? '!border-red-400' : ''
+                  }`}
+                  autoComplete="off"
+                />
+
+                <ChevronDown
+                  size={17}
+                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+              </div>
+
+              {countryOpen && (
+                <div className="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                  {filteredCountries.length > 0 ? (
+                    filteredCountries.map((country) => (
+                      <button
+                        key={country}
+                        type="button"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => selectCountry(country)}
+                        className={`block w-full px-3 py-2 text-left text-sm hover:bg-blue-50 ${
+                          form.country === country
+                            ? 'bg-blue-50 font-semibold text-blue-700'
+                            : 'text-slate-700'
+                        }`}
+                      >
+                        {country}
+                      </button>
+                    ))
+                  ) : (
+                    <p className="px-3 py-3 text-sm text-slate-500">
+                      No countries found.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {errors.country && (
+                <p className="mt-1.5 text-xs text-red-600">
+                  {errors.country}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-6">
+            <div className="mb-4">
+              <h2 className="text-base font-semibold text-slate-900">
+                Address Information
+              </h2>
+              <p className="mt-1 text-sm text-slate-500">
+                Enter the registered or business address.
               </p>
             </div>
 
             <div>
               <label className="mb-2 block text-sm font-medium text-slate-700">
-                Country <span className="text-red-500">*</span>
+                Address Line
               </label>
-              <input
-                type="text"
-                maxLength={80}
-                value={form.country}
-                onChange={(event) => updateField('country', event.target.value)}
-                placeholder="Enter country"
-                className={inputClass}
+
+              <textarea
+                ref={addressRef}
+                rows={3}
+                maxLength={1000}
+                value={form.address_line}
+                onChange={(event) =>
+                  updateField('address_line', event.target.value)
+                }
+                placeholder="Building, street, area, locality, etc."
+                className="!min-h-24 !w-full !resize-none !overflow-hidden !rounded-lg !border !border-slate-300 !bg-white !px-3 !py-3 !text-sm !text-slate-800 outline-none transition placeholder:text-slate-400 focus:!border-blue-500 focus:!ring-2 focus:!ring-blue-100"
               />
-              {errors.country && (
-                <p className="mt-1.5 text-xs text-red-600">{errors.country}</p>
-              )}
-              <p className="mt-1 text-xs text-slate-400">
-                2–80 characters.
-              </p>
-            </div>
-          
-            <div className="border-t border-slate-100 pt-6">
-              <div className="mb-5">
-                <h2 className="text-base font-semibold text-slate-900">
-                  Address Information
-                </h2>
-                <p className="mt-1 text-sm text-slate-500">
-                  Enter the registered or business address of this account.
+
+              {errors.address_line && (
+                <p className="mt-1.5 text-xs text-red-600">
+                  {errors.address_line}
                 </p>
-              </div>
-
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                <div className="md:col-span-2">
-                  <label className="mb-2 block text-sm font-medium text-slate-700">
-                    Address Line
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={200}
-                    value={form.address_line}
-                    onChange={(event) =>
-                      updateField('address_line', event.target.value)
-                    }
-                    placeholder="Building, street, area, etc."
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-medium text-slate-700">
-                    City
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={100}
-                    value={form.city}
-                    onChange={(event) => updateField('city', event.target.value)}
-                    placeholder="Enter city"
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-medium text-slate-700">
-                    State
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={100}
-                    value={form.state}
-                    onChange={(event) => updateField('state', event.target.value)}
-                    placeholder="Enter state"
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-medium text-slate-700">
-                    Postal Code
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={20}
-                    value={form.postal_code}
-                    onChange={(event) =>
-                      updateField('postal_code', event.target.value)
-                    }
-                    placeholder="Enter postal code"
-                    className={inputClass}
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-medium text-slate-700">
-                    Country <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={80}
-                    value={form.country}
-                    onChange={(event) => updateField('country', event.target.value)}
-                    placeholder="Enter country"
-                    className={inputClass}
-                  />
-                  {errors.country && (
-                    <p className="mt-1.5 text-xs text-red-600">{errors.country}</p>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="md:col-span-2">
-              <label className="mb-2 block text-sm font-medium text-slate-700">
-                Website
-              </label>
-              <div className="relative">
-                <Globe
-                  size={17}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  type="url"
-                  value={form.website}
-                  onChange={(event) => updateField('website', event.target.value)}
-                  placeholder="https://example.com"
-                  className={`${inputClass} !pl-10`}
-                />
-              </div>
-              {errors.website && (
-                <p className="mt-1.5 text-xs text-red-600">{errors.website}</p>
               )}
+
               <p className="mt-1 text-xs text-slate-400">
-                Optional. Include http:// or https://.
+                Optional. Maximum 1000 characters. The field grows automatically as you type.
               </p>
             </div>
+          </div>
+
+          <div className="border-t border-slate-100 pt-6">
+            <label className="mb-2 block text-sm font-medium text-slate-700">
+              Website
+            </label>
+
+            <div className="relative">
+              <Globe
+                size={17}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="url"
+                value={form.website}
+                onChange={(event) =>
+                  updateField('website', event.target.value)
+                }
+                placeholder="https://example.com"
+                className={`${inputClass} !pl-10`}
+              />
+            </div>
+
+            {errors.website && (
+              <p className="mt-1.5 text-xs text-red-600">{errors.website}</p>
+            )}
+
+            <p className="mt-1 text-xs text-slate-400">
+              Optional. Include http:// or https://.
+            </p>
           </div>
 
           <div className="border-t border-slate-100 pt-6">
@@ -461,9 +610,14 @@ function AccountForm() {
               <button
                 type="button"
                 onClick={addSocialMedia}
-                disabled={form.social_media.length >= 5 || platforms.every((platform) =>
-                  form.social_media.some((item) => item.platform === platform)
-                )}
+                disabled={
+                  form.social_media.length >= 5 ||
+                  platforms.every((platform) =>
+                    form.social_media.some(
+                      (item) => item.platform === platform
+                    )
+                  )
+                }
                 className="!inline-flex !h-9 !w-auto !items-center !justify-center !gap-2 !rounded-lg !border !border-blue-200 !bg-blue-50 !px-3 !py-2 !text-sm !font-semibold !text-blue-700 hover:!bg-blue-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Plus size={16} />
@@ -472,7 +626,9 @@ function AccountForm() {
             </div>
 
             {errors.social_media && (
-              <p className="mb-3 text-sm text-red-600">{errors.social_media}</p>
+              <p className="mb-3 text-sm text-red-600">
+                {errors.social_media}
+              </p>
             )}
 
             {form.social_media.length === 0 ? (
@@ -493,7 +649,8 @@ function AccountForm() {
                       platform === item.platform ||
                       !form.social_media.some(
                         (other, otherIndex) =>
-                          otherIndex !== index && other.platform === platform
+                          otherIndex !== index &&
+                          other.platform === platform
                       )
                   )
 
@@ -509,7 +666,11 @@ function AccountForm() {
                         <select
                           value={item.platform}
                           onChange={(event) =>
-                            updateSocialMedia(index, 'platform', event.target.value)
+                            updateSocialMedia(
+                              index,
+                              'platform',
+                              event.target.value
+                            )
                           }
                           className={inputClass}
                         >
@@ -554,6 +715,7 @@ function AccountForm() {
                 })}
               </div>
             )}
+
             <p className="mt-3 text-xs text-slate-400">
               You can add up to five different social media platforms.
             </p>
@@ -572,7 +734,7 @@ function AccountForm() {
 
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || Boolean(duplicateAccount)}
             className="!inline-flex !h-10 !w-auto !items-center !justify-center !gap-2 !rounded-lg !bg-blue-600 !px-5 !py-2 !text-sm !font-semibold !text-white hover:!bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {saving ? (
@@ -580,7 +742,11 @@ function AccountForm() {
             ) : (
               <Save size={17} />
             )}
-            {saving ? 'Saving...' : isEdit ? 'Update Account' : 'Save Account'}
+            {saving
+              ? 'Saving...'
+              : isEdit
+                ? 'Update Account'
+                : 'Save Account'}
           </button>
         </div>
       </form>
